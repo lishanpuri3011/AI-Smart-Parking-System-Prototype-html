@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Smart Parking – Multi-Floor Simulator</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:Arial,sans-serif;background:linear-gradient(#1e272e,#2f3640);color:white;text-align:center;}
+header{padding:20px;background:#000;border-bottom:4px solid #fbc531;}
+#road{width:80%;height:70px;background:#2d3436;margin:20px auto;border-radius:10px;position:relative;}
+#gate{width:60px;height:8px;background:#e84118;position:absolute;left:50%;top:32px;transform-origin:left;transition:0.5s;}
+#info{display:flex;justify-content:space-around;flex-wrap:wrap;margin:20px;}
+.info-box{background:#111;padding:15px;border-radius:10px;width:230px;border-left:5px solid #44bd32;margin:6px;}
+#floor-buttons{margin:15px;}
+button{padding:10px 20px;border:none;background:#44bd32;color:white;border-radius:5px;cursor:pointer;margin:6px;}
+#parking-container{position:relative;width:fit-content;margin:0 auto;}
+.floor-wrapper{display:flex;flex-direction:column;align-items:center;}
+.parking-lot{
+    margin:20px auto;
+    padding:25px;
+    display:grid;
+    grid-template-columns:repeat(5,130px);
+    gap:15px;
+    width:fit-content;
+    background:#3a3a3a;
+    border-radius:15px;
+    box-shadow:inset 0 0 25px black;
+    position:relative;
+}
+.slot{
+    width:130px;
+    height:145px;
+    border:3px solid white;
+    border-radius:10px;
+    background:#2ecc71;
+    position:relative;
+    overflow:hidden;
+}
+.occupied{background:#e74c3c;}
+.reserved{background:#f39c12;}
+.emergency{background:#8e44ad;}
+.ev{background:#3498db;}
+.num{
+    position:absolute;
+    font-size:14px;
+    z-index:10;
+    pointer-events:none;
+}
+.car, .ambulance{
+    width:80px;
+    height:45px;
+    border-radius:12px;
+    position:absolute;
+    bottom:0;
+    left:0;
+    box-shadow:0 4px 8px black;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    transition: all 1s linear;
+    z-index:1;
+}
+.car{background:#ecf0f1;}
+.car small{font-size:10px;color:black;background:white;padding:2px 4px;border-radius:3px;font-weight:bold;text-align:center;}
+.car::before,.car::after{content:'';width:15px;height:15px;background:black;border-radius:50%;position:absolute;bottom:-8px;}
+.car::before{left:8px;} .car::after{right:8px;}
+.ambulance{background:red;}
+.ambulance small{font-size:10px;color:black;background:white;padding:2px 4px;border-radius:3px;font-weight:bold;position:absolute;top:25px;}
+.ambulance::before{content:"🚑";position:absolute;top:-5px;left:50%;transform:translateX(-50%);font-size:20px;}
+.badge{font-size:30px;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);}
+.prediction{
+    margin-top:15px;
+    padding:20px;
+    width:90%;
+    background:#000;
+    border-radius:10px;
+}
+#qrcode{margin-top:10px;}
+</style>
+</head>
+<body>
+
+<header>
+<h1>🚗 AI Smart Parking Simulator</h1>
+<p>Lane-Based Multi-Floor Parking Demo</p>
+</header>
+
+<div id="road"><div id="gate"></div></div>
+
+<div id="info">
+<div class="info-box">🟢 Empty: <span id="free">0</span></div>
+<div class="info-box">🔴 Occupied: <span id="busy">0</span></div>
+<div class="info-box">💰 Revenue: ₹<span id="money">0</span></div>
+<div class="info-box">🌱 CO₂ Saved: <span id="co2">0</span> kg</div>
+<div class="info-box">🧭 Nearest Slot: <span id="nav">-</span></div>
+</div>
+
+<div style="margin-bottom:20px;" id="qr-demo">
+  <button id="qrButton">📱 Scan QR to Book Slot (Demo)</button>
+  <div id="qrcode" style="display:none;"></div>
+</div>
+
+<div id="floor-buttons">
+<button onclick="switchFloor(0)">🏢 Floor 1</button>
+<button onclick="switchFloor(1)">🏢 Floor 2</button>
+</div>
+
+<div id="parking-container">
+  <div class="floor-wrapper" id="floor1-wrapper">
+    <div class="parking-lot" id="floor1"></div>
+    <div class="prediction">
+      <h2>🤖 AI Prediction</h2>
+      <p id="rush1"></p>
+      <p id="weather1"></p>
+    </div>
+  </div>
+  <div class="floor-wrapper" id="floor2-wrapper" style="display:none;">
+    <div class="parking-lot" id="floor2"></div>
+    <div class="prediction">
+      <h2>🤖 AI Prediction</h2>
+      <p id="rush2"></p>
+      <p id="weather2"></p>
+    </div>
+  </div>
+</div>
+
+<audio id="lockSound">
+<source src="https://assets.mixkit.co/sfx/preview/mixkit-car-door-lock-1562.mp3">
+</audio>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+<script>
+// Variables
+const floors=[document.getElementById("floor1"),document.getElementById("floor2")];
+const rush=[document.getElementById("rush1"),document.getElementById("rush2")];
+const weather=[document.getElementById("weather1"),document.getElementById("weather2")];
+let currentFloor=0;
+const gate=document.getElementById("gate");
+const lockSound=document.getElementById("lockSound");
+const freeTxt=document.getElementById("free");
+const busyTxt=document.getElementById("busy");
+const moneyTxt=document.getElementById("money");
+const co2Txt=document.getElementById("co2");
+const navTxt=document.getElementById("nav");
+
+const slots=[[],[]];
+const entryTime=new Map();
+let revenue=0,co2=0;
+const reserved=[2,7],emergencySlot=9,evSlot=5,rate=20;
+
+// Initialize parking slots
+function init(){
+  for(let f=0; f<2; f++){
+    for(let i=0; i<10; i++){
+      let s = document.createElement("div");
+      s.className = "slot";
+      if(reserved.includes(i)){ s.classList.add("reserved"); s.innerHTML += `<div class="badge">♿</div>`; }
+      if(i===emergencySlot){ s.classList.add("emergency"); s.innerHTML += `<div class="badge">🚑</div>`; }
+      if(i===evSlot){ s.classList.add("ev"); s.innerHTML += `<div class="badge">🔌</div>`; }
+
+      floors[f].appendChild(s);
+      slots[f].push(s);
+
+      // Add number inside the slot itself
+      let n = document.createElement("div");
+      n.className = "num";
+      n.innerText = "P"+(i+1);
+      s.appendChild(n);
+      n.style.top = "5px";
+      n.style.left = "5px";
+      n.style.position = "absolute";
+      n.style.zIndex = 10;
+    }
+  }
+  aiPredict();
+  update();
+}
+
+// Switch floor
+function switchFloor(f){
+  document.getElementById("floor1-wrapper").style.display=(f===0)?"flex":"none";
+  document.getElementById("floor2-wrapper").style.display=(f===1)?"flex":"none";
+  currentFloor=f;
+  update();
+}
+
+// Animate car to slot
+function moveCarToSlot(car, slot, callback){
+    const lotRect=floors[currentFloor].getBoundingClientRect();
+
+    // Start at gate
+    const startX = gate.offsetLeft - lotRect.left + gate.offsetWidth/2 - car.offsetWidth/2;
+    const startY = gate.offsetTop - lotRect.top + gate.offsetHeight;
+
+    // Center in slot
+    const endX = slot.offsetLeft + (slot.offsetWidth - car.offsetWidth)/2;
+    const endY = slot.offsetTop + (slot.offsetHeight - car.offsetHeight)/2;
+
+    car.style.left = startX + 'px';
+    car.style.top = startY + 'px';
+
+    setTimeout(()=>{
+        car.style.left = endX + 'px';
+        car.style.top = endY + 'px';
+    },50);
+
+    setTimeout(callback,1500);
+}
+
+// Enter car
+function enter(slot){
+    if(slot.classList.contains("occupied") || slot.classList.contains("reserved") || slot.classList.contains("emergency")) return;
+    slot.classList.add("occupied");
+
+    let car=document.createElement("div");
+    car.className="car";
+    car.innerHTML=`<small>DL 01 AB ${Math.floor(1000+Math.random()*9000)}</small>`;
+    floors[currentFloor].appendChild(car);
+
+    gate.style.transform="rotate(-90deg)";
+    lockSound.play();
+    setTimeout(()=>gate.style.transform="rotate(0deg)",700);
+
+    moveCarToSlot(car, slot, ()=>{
+        setTimeout(()=>exit(car, slot),5000+Math.random()*4000);
+    });
+
+    entryTime.set(slot,Date.now());
+}
+
+// Exit car uniformly to left
+function exit(car,slot){
+    const exitX = -car.offsetWidth;
+    const exitY = car.offsetTop;
+    car.style.left = exitX + 'px';
+    setTimeout(()=>{
+        car.remove();
+        slot.classList.remove("occupied");
+        const startTime = entryTime.get(slot);
+        if(startTime){
+            let mins = Math.ceil((Date.now() - startTime)/60000);
+            revenue += Math.max(rate, mins*rate);
+            co2 += 0.3;
+            entryTime.delete(slot);
+        }
+        update();
+    },1500);
+}
+
+// Random cars
+function randomCars(){
+  setInterval(()=>{
+    const freeSlots=slots[currentFloor].filter(s=>!s.classList.contains("occupied") && !s.classList.contains("reserved") && !s.classList.contains("emergency"));
+    if(freeSlots.length>0){
+      let carsToAdd=Math.floor(Math.random()*3)+1;
+      for(let i=0;i<carsToAdd && freeSlots.length>0;i++){
+        const idx=Math.floor(Math.random()*freeSlots.length);
+        enter(freeSlots[idx]);
+        freeSlots.splice(idx,1);
+      }
+    }
+  },4000);
+}
+
+// Ambulance spawn
+function ambulanceSpawn(){
+  setInterval(()=>{
+    const slot=slots[currentFloor][emergencySlot];
+    const oldAmb=slot.querySelector(".ambulance");
+    if(oldAmb) oldAmb.remove();
+    const car=slot.querySelector(".car");
+    if(car){car.remove(); slot.classList.remove("occupied");}
+    let amb=document.createElement("div");
+    amb.className="ambulance";
+    amb.innerHTML=`<small>AMB ${Math.floor(1000+Math.random()*9000)}</small>`;
+    floors[currentFloor].appendChild(amb);
+
+    gate.style.transform="rotate(-90deg)";
+    lockSound.play();
+    setTimeout(()=>gate.style.transform="rotate(0deg)",700);
+
+    moveCarToSlot(amb, slot, ()=>{
+        setTimeout(()=>exit(amb, slot),5000);
+    });
+  },10000);
+}
+
+// Update counters
+function update(){
+  const freeSlots = slots[currentFloor].filter(s => !s.classList.contains("occupied") && !s.classList.contains("reserved") && !s.classList.contains("emergency"));
+  const busySlots = slots[currentFloor].filter(s => s.classList.contains("occupied"));
+  freeTxt.innerText = freeSlots.length;
+  busyTxt.innerText = busySlots.length;
+  moneyTxt.innerText = revenue;
+  co2Txt.innerText = co2.toFixed(1);
+
+  navTxt.innerText = freeSlots.length ? "P"+(slots[currentFloor].indexOf(freeSlots[0])+1) : "None";
+}
+
+// AI prediction
+function aiPredict(){
+  for(let f=0; f<2; f++){
+    const h = new Date().getHours();
+    rush[f].innerText = (h>=8&&h<=10)||(h>=17&&h<=19)?"🚦 High Traffic Expected":"🟢 Low Traffic Expected";
+    weather[f].innerText = "Weather: "+["Sunny ☀️","Rainy 🌧","Cloudy ☁️","Hot 🔥"][Math.floor(Math.random()*4)];
+  }
+}
+
+// Initialize
+init();
+randomCars();
+ambulanceSpawn();
+
+// QR code
+new QRCode(document.getElementById("qrcode"), {
+    text: "https://example.com/book-slot-demo",
+    width: 100,
+    height: 100,
+    colorDark : "#000000",
+    colorLight : "#ffffff",
+    correctLevel : QRCode.CorrectLevel.H
+});
+
+// Toggle QR code visibility
+document.getElementById("qrButton").onclick = ()=>{
+    const qrcodeDiv = document.getElementById("qrcode");
+    qrcodeDiv.style.display = qrcodeDiv.style.display === "none" ? "block" : "none";
+};
+</script>
+</body>
+</html>
